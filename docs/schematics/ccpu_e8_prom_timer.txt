@@ -1,0 +1,120 @@
+Cinematronics CCPU Timing, E8 Vector Timer, PROCEED Window and Watchdog
+=======================================================================
+Source schematics
+- Cinematronics CPU 72-10626-02, sheets 1, 5 and 6
+- Cinematronics CPU 72-11142-02, sheets 1, 4, 5 and 6 (clock, fetch and draw timer)
+Implemented in: rtl/ccpu.sv, rtl/ccpu_vector_pkg.sv, rtl/ccpu_color_machine.sv
+
+1. Master Clock, Refresh Divider and Watchdog (Sheets 1 and 5)
+--------------------------------------------------------------
+- H2 (74S113) divides 20 MHz by four. CineColor enables the 5 MHz CCPU
+  every ten 50 MHz clocks (200 ns).
+  * Crystal 69-10833-01 is listed at 20 MHz in the Star Castle parts list
+    (item 44) and Boxing Bugs parts list (item 70). See sheet 1 of both
+    CPU drawings and Boxing Bugs layout A-11. The crystal fitted to the
+    War of the Worlds color prototype remains unconfirmed.
+  * MAME uses 19.923 MHz / 4 for both games. Two interlude excerpts from
+    Arcade Jason's Boxing Bugs cabinet recording give note intervals of
+    0.995971 and 0.995744 times the emulated intervals (mean 0.99586,
+    predicted 19.923 / 20 = 0.99615). The intervals measure command timing.
+- 17-bit refresh counter (I4/H4 74LS393 + G4 74LS107):
+  * I4 2QC (/128): 39.0625 kHz (annotated 39 kHz)
+  * H4 2QD (/65536, 1D5): 76.294 Hz (annotated 76 Hz)
+  * G4 1Q (/131072): 131,072 CCPU clocks per native frame (38.147 Hz,
+    26.2144 ms).
+- PROCEED window (F4 74LS10 3-input NAND): hardware /PROCEED is active low when
+  the upper three divider bits (bits 16..14 of frame_count) are all high (final
+  1/8 of each refresh period, 16,384 CCPU clocks = 3.2768 ms, 12.5% duty cycle;
+  service-sheet waveform overlays only provide approximations of the period and
+  duty cycle). RTL models this active high as frame_proceed.
+- Watchdog (sheet 5, C8): armed when the PROCEED window opens (falling hardware
+  /PROCEED, rising frame_proceed), cleared by CST (opcode 0xF7) inside the
+  window, and resets the CCPU if the window closes while still armed.
+- Output bus (sheet 1, B6 -> F2): OUT inverts bit 0 of the selected accumulator
+  bus (K0), supporting either A or B.
+- NRM hangs execution when both A and B are zero. DV preserves A and B.
+
+2. E8 74S288 PROM Vector Normalization Timer (Sheet 6)
+------------------------------------------------------
+- PROM part: 32 x 8-bit 74S288 at E8 (CRC32 791ec9e1,
+  SHA-1 6f7fcce4aa3be9020595235568381588adaab88e).
+- Byte contents (addresses 0x00..0x1F):
+    00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+    d8 ff cd ff ff ff 9e ff ff ff ba e4 ef fd ff f5
+- Cascaded 74LS163 counters: E6 (bits 0..3), D6 (bits 4..7), C6 (bits 8..11).
+- Hardware feedback equation on each normalization shift:
+    address = {counter[10], counter[6], counter[5], counter[3], counter[0]}
+    load    = 12'hC00 | ((counter >> 1) & 12'h380) | (prom[address] & 7'h7F)
+- Sheet 1 clock phase alignment (J4 74265): both halves of J4 receive the same
+  H2 Q outputs, so CLK1/CLK2 share the same phase (phase 3). F8 and E6/D6/C6
+  (rising /CLK2), G8 (falling CLK1), H6 (rising /CLK1) and instruction register
+  T13 (rising /CLK1) all clock on the same synchronous CCPU edge.
+- Sheet 6 draw control (F8, G8, A12, I8, H8, H6, J2, J6):
+  * DV sets G8 (74LS107). Pin 5 drives F10 pin 2 on sheet 5 directly, so
+    JDR/JVN sees DRAWING immediately. Busy time is 10 + (4096 - preload)
+    clocks. Labels such as 018F and 204A are HP analyzer signatures.
+  * /VECTOR loads F8 (74LS163) with 5 on IV or DV. F8 stops at 15 after
+    10 clocks (2.0 us), allowing the DAC-80 to settle. On DV, A12 feeds
+    I8 for LINE DRAWING (J2-19) and H8 for ENABLE TIMER (6B7). LINE DONE
+    (C6 CRY) inhibits H8 and clears G8 on the next clock. On IV, F8 delays
+    INITIAL POSITION (J2-18) until the beam has blanked.
+  * H6 (74LS164) delays active-low INTENSIFY (J2-12) by 8 clocks (1.6 us).
+    The nominal pulse width is 4096 - preload clocks. CineColor issues the
+    stroke at clock 10 and uses the width for velocity and dot brightness.
+  * G8 connects to F10 on Space Wars 2075 (sheets 5/4), Star Castle
+    72-10626-02 and Boxing Bugs 72-11142-02 (sheets 6/5). This contradicts
+    the 11-clock delay in Zonn Moore's guide (pp. 9, 12, 17, 26). MAME
+    leaves m_drflag clear, so JDR falls through.
+  * Early polls appear in the Application Programming Manual (p. 56),
+    BB_DEBUG.TEXT and the Space Wars ROM (DV at 0x0634, JDR at 0x063A
+    ten clocks later).
+
+Shift T  Preload  Beam clocks  JDR busy clocks  Exposure at 5.000 MHz
+-------  -------  -----------  ---------------  ---------------------
+0        0x000    4096         4106             819.200 us
+1        0xC00    1024         1034             204.800 us
+2        0xE58     424          434              84.800 us
+3        0xF3A     198          208              39.600 us
+4        0xF9E      98          108              19.600 us
+5        0xFCD      51           61              10.200 us
+6        0xFE4      28           38               5.600 us
+7        0xFEF      17           27               3.400 us
+>=8 even 0xFF5      11           21               2.200 us
+>=9 odd  0xFFD       3           13               0.600 us
+
+3. Program ROM Fetches and Direct Stores (Sheets 4 and 5)
+---------------------------------------------------------
+The program ROM supplies two bytes per read. The CCPU consumes one byte at a
+time and can use the buffered second byte while the next read is in progress.
+During a run of one-cycle instructions, every second instruction incurs one
+extra fetch cycle.
+
+Direct STA (0xD0-0xDF) writes the selected accumulator to RAM once. The
+interval from the store to the next instruction depends on the address of
+the STA opcode in program ROM. The destination RAM address has no effect.
+
+Entry to direct STA                      Even ROM address   Odd ROM address
+---------------------------------------  ----------------   ---------------
+Sequential, including an untaken branch       2 cycles           2 cycles
+First instruction after a taken jump          2 cycles           3 cycles
+First instruction after LKP (0xE2/0xF2)       2 cycles           3 cycles
+
+A fresh fetch at an odd address uses the second byte of the ROM pair. The
+next opcode belongs to the following pair and is not yet available. The
+extra cycle delays the next instruction. It does not repeat the RAM write.
+
+The timing follows the J14 fetch PROM (CRC32 a481ca71), the I14 counter,
+the H14 ready logic and the F14 sequencer PROM (CRC32 9edbf536). On the
+three-cycle path, I14 starts at 2. F14 advances at 0x92, holds at 0xB2
+and loads the next opcode at 0x32.
+
+Examples from the game ROMs
+- War of the Worlds (color) reaches the same 0xDF at 0x3E09 in two ways.
+  Following the immediate ADD at 0x3E07, it takes two cycles. Following
+  the jump at 0x3F34, it takes three. Both paths continue at 0x3E0A.
+- Boxing Bugs executes LKP at 0x3B53 followed by 0xDB at 0x3B55. This
+  store takes three cycles.
+
+Zonn Moore's Cinematronics CPU Programmer's Reference Guide (pp. 17-18)
+lists two cycles for direct STA and describes ROM wait states separately.
+The conditional third cycle is derived from the schematics and PROM data.

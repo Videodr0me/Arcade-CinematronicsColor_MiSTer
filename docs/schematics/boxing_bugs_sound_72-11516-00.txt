@@ -1,0 +1,83 @@
+Boxing Bugs Discrete Sound Board Reference (72-11516-00)
+========================================================
+Source schematic: Cinematronics drawing 72-11516-00 (Rev X14), assembly 81-11516-01,
+                  sheets A-21 through A-26
+Implemented in: rtl/audio/audio_81_11516_01.sv, rtl/audio/audio_81_11516_01_ota.hex
+
+1. Serial Control Interface and Clocks (Sheets A-21, A-24 and A-26)
+-------------------------------------------------------------------
+- 16-bit serial shift register clocked on rising OUT4 with data from OUT7.
+- Rising OUT1 latches upper 8 bits into the effects register; rising OUT0
+  latches all 16 bits into the music word (12-bit reload FS[11:0] + enables).
+- Direct active-low CCPU latch pins enable bounce (OUT2) and bell (OUT3).
+  The operator manual (p. 2-1) describes a possible sound at power-up.
+  The core starts both pins low. The first ROM writes set them high.
+- Programmable music divider clock:
+    U43 reloads 0101 (divide-by-11), giving:
+    counter clock = 20 MHz / 4 / 11 / 2 / 2 = 113,636.364 Hz
+    note frequency = counter clock / (2 * (4096 - FS[11:0]))
+  Cabinet verification (two full recorded interludes + final snore on an
+  original dedicated cabinet):
+    median inferred clock: 113,605.7 Hz (10th-90th pct: 113,573.5-113,620.9 Hz)
+    final snore (D=1813):  31.330 Hz observed vs 31.339 Hz schematic
+    melody tones (D=108,81,72,65,54): ~526, 701, 789, 874, 1052 Hz
+  U33 outputs 227,272.73 Hz. MAME's default HLE substitutes 277,778 Hz
+  at this point, equivalent to dividing by 9 at U43. U44 then produces
+  138,889 Hz, 22.22% above nominal. The full netlist presets U43 to 0101.
+- Bell carriers (U34 / U26): 1698.370 Hz and 2441.406 Hz (original cabinet
+  recording: 1697.838 Hz and 2440.690 Hz). Pushing A/B divide 1698.37 Hz by
+  /8 (212.296 Hz) and /16 (106.148 Hz) via U21.
+
+2. Six LM566 Oscillators and Divider Tap Networks (Sheets A-22..A-24)
+---------------------------------------------------------------------
+- Nominal LM566 frequency law modeled at 192 kHz fixed-point integration:
+    fVCO = 2.4 * (15 - Vc) / (Rtiming * Ctiming * 15)
+- Control voltage divider: 51 kOhm to +15 V and 1 MOhm to GND
+  (270 kOhm switched pull-down; 330 kOhm on bounce).
+  Path          Timing parts          Output divider / notes
+  ------------  --------------------  ------------------------------------------
+  Chirping      R31=16k,  C16=1 nF    /2 then /4, random LFSR gating/reset
+                                      C14=2.2 uF at U51 pin 5 (control voltage)
+  Egg cracking  R64=6.2k, C26=2.2 nF  U53 -> U22 DAC (R68=22k QD, R69=39k QC,
+                                      R70=47k QB). C24=0.68 uF sets sweep time.
+                                      R71=1k ties DAC junction to ground;
+                                      R72=10k and C28=0.1 uF couple to U54.
+  Dying bug     R43=11k,  C20=1 nF    /8, /16, /32 equal 20k taps, periodic reset
+                                      C18=2.2 uF at U52 pin 5 (control voltage)
+  Beetle        R85=12k,  C33=10 nF   /4, C31=4.7 uF, U19 555 mod (129.6 ms cab)
+  Bounce        R108=6.8k, C40=470nF  Direct VCO + C36/C37 charge injection
+                                      U58 drives C36 (2.2 uF) through C37 (0.1 uF)
+                                      and R102 (47 ohms). The model uses 2.3 uF
+                                      for the control node.
+  Cannon        R121=10k, C75=10 nF   /4, C43=0.47 uF control voltage
+- The nominal LM566 coefficient is k = 2.4. The following effective
+  coefficients reflect calibration against board and cabinet recordings:
+    Egg cracking   k = 2.58029
+    Beetle         k = 2.63355
+    Cannon         k = 2.53261
+  When the cannon fires, Q21 pulls the control voltage down through R119.
+  The model uses a calibrated Q24 discharge coefficient of 4369 for C43
+  (nominal 4519). On release C43 charges toward 14.100 V with the nominal
+  Q24 coefficient of 3831.
+- U52 and U53 use separate RC networks. MAME's default netlist reuses
+  the dying-bug polynomial for egg cracking.
+
+3. Noise, Bell OTA and U70 Final Amplifier (Sheets A-21 and A-24)
+-----------------------------------------------------------------
+- A 17-bit LFSR clocked at 48 kHz models the S2688/MM5837 noise source.
+  A two-stage RC filter feeds the U64 CA3080 model. The soft and loud
+  explosion envelopes control its gain. Their time constants are 112.8 ms
+  (C52 = 0.47 uF, R148 = 240k) and 352.5 ms (C51 = 4.7 uF, R141 = 75k).
+  The model uses a tanh curve for the OTA transfer characteristic.
+- Bell mixes the two carriers through C11/C12 + R16/R17 into CA3080 OTA (U61),
+  with decay calibrated across 1981 PCB and wooden cabinet captures (80..560 ms
+  decay within 0.1-1.1 dB of 1981 PCB reference).
+  U61 and U64 share a 256-entry tanh table. The model advances one entry
+  per 1/64 V of bell input and per 1/32 V of noise input. Bell peaks beyond
+  the table range use the endpoint values (about -0.560 and +0.557).
+- Final amplifier U70 (TL081) + Q27/Q28 (sheet A-24, omitted in MAME):
+    input RF pole:    10k pot (2.5k mid-wiper) + C56=0.005 uF -> 12.7 kHz LP
+    inverting leg:    R151=15k + C55=0.68 uF                  -> 15.6 Hz HP
+    feedback to U70 pin 2 from the speaker through R155 (390k)
+    and from U70 pin 6 through C57 (470 pF), modeled pole 868.3 Hz
+    nominal midband gain 27x (normalized direct shelf 1/27, modeled as 1/32).

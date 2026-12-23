@@ -1,0 +1,50 @@
+Cinematronics 81-11517-01 RGB Color Interface Reference
+=======================================================
+Source references: Cinematronics Boxing Bugs interconnect drawing A-2 and
+                   David Fish reverse-engineered schematic 81-11517-01 Rev A
+Color latch and vector output: rtl/ccpu_color_machine.sv, rtl/ccpu_color_walker.sv
+Boxing Bugs controls: rtl/cinecolor_io.sv, rtl/cinecolor_spinner.sv
+Beam and monitor models: rtl/videodr0me_fb/vfb_beam_energy.sv,
+                         rtl/videodr0me_fb/vfb_wg6100_rom.sv
+
+1. Color Latch Protocol
+-----------------------
+- Rising edge on CCPU OUT6 latches the 12-bit X register in U18/U19. The
+  inverting LM318N summing stages (U20/U22/U21) make each nibble active low,
+  giving three 4-bit RGB channels:
+    R[3:0] = ~X[3:0]
+    G[3:0] = ~X[7:4]
+    B[3:0] = ~X[11:8]
+- CineColor copies the latched color into the vector command at DV (vector_issue).
+- Program ROM static verification of the standard color-latch sequence
+  (F0 00 96 21 96: IV, LDAI 0, OUT6, ADDI 1, OUT6):
+    Boxing Bugs (32 KiB assembled ROM):             29 sequences (e.g. 0x0BDA)
+    War of the Worlds color (16 KiB assembled ROM): 37 sequences (e.g. 0x1398)
+- There is no separate programmable Z intensity word; 0x000 is black and
+  0x001..0xFFF provide 4095 active RGB444 codes.
+
+2. Resistor DAC Network (81-11517-01 Rev A)
+-------------------------------------------
+- Red, green and blue resistor packs: RP3 (R), RP5 (G), RP4 (B) using 100 kOhm
+  ladders for lower bits and 13 kOhm MSB resistors (R81 red, R97 green,
+  R87 blue).
+- Nominal relative bit conductances before monitor drive/cutoff trim:
+    bit 3 (MSB): 7.69   (13 kOhm)
+    bit 2:       4.00   (25 kOhm equivalent)
+    bit 1:       2.00   (50 kOhm equivalent)
+    bit 0 (LSB): 1.00   (100 kOhm)
+- The core passes native 4-bit codes into the RGB555 framebuffer and WG6100
+  color-space conversion pipeline; physical CRT gun calibration remains open.
+
+3. Boxing Bugs Panel and Spinner (A-9, A-25 and A-26)
+-----------------------------------------------------
+- Switch multiplexer E4 on the CCPU board maps DIP switches and coin input.
+- Drawing A-9 wires P0..P5 to cannon, glove and start/panic on both panel
+  halves and wires P6 (inputs[6]) to the active-low coin-door bookkeeping
+  switch (independent of E2 SW7 monitor diagnostics).
+- OUT1 drives S LATCH+. U6 samples it on BCLK- to inhibit U16/U17
+  (74LS191) and enable U18 (74LS157). OUT7 selects the high nibble at
+  0 and the low nibble at 1. The ROM reads P15..P12 twice, doubles the
+  byte at 0x0F48 and adds RAM[0x24] to form the angle in RAM[0x25].
+- CineColor holds the CPU-visible count while OUT1 is high. Host motion
+  during the read contributes to the next count.

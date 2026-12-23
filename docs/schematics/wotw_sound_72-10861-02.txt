@@ -1,0 +1,81 @@
+War of the Worlds / Star Castle Discrete Sound Board Reference (72-10861-02)
+============================================================================
+Source schematic: Star Castle 72-10861-02 (sheets 1 and 2)
+Assembly 38-10861-01, PCB 80-10875-01
+Implemented in: rtl/audio/audio_80_10875_01.sv, rtl/audio/audio_80_10875_01_ota.hex
+
+1. Digital Control Shift Register and Latch (IC2 / IC3)
+-------------------------------------------------------
+- Serial data from OUT7 is shifted into IC2 on rising OUT4 and latched into
+  IC3 on rising OUT0.
+- The IC3 connections below follow the War of the Worlds mapping
+  corroborated by the WotW netlist. They differ from the Star Castle drawing.
+    bit 7..5 (BG DAC[0..2]): {serial_shift[2], serial_shift[2], serial_shift[2]}
+    bit 4    (BG enable):    serial_shift[0]
+    bit 3    (Thrust):       serial_shift[7]
+    bit 2    (Star enable):  !serial_shift[6]
+    bit 1    (Shield):       serial_shift[3]
+    bit 0    (Fireball):     serial_shift[4]
+  In the latched control byte, bits 4, 3, 1 and 0 are active low. Bit 2 is
+  active high after inversion of serial_shift[6]. Bits 7..5 set the background
+  DAC.
+- Direct active-low CCPU latch pins drive loud explosion (OUT1), soft
+  explosion (OUT2) and laser trigger (OUT3).
+
+2. Oscillators, Counters, Noise and OTA Mixer
+---------------------------------------------
+- Exact 192 kHz fixed-point integration at 50 MHz (48 / 12500), 48 shared
+  multiplier stages (144 < 260 clocks).
+- Both LM566/NE566 VCOs use Q28-volt control nodes and the transfer law
+  f = k * (Vcc - Vc) / (R * C * Vs). The LM566 model uses an effective
+  fitted coefficient of 2.779. The nominal data-sheet coefficient is 2.4.
+  The resulting gains are 8,422 Hz/V for IC9 and 9,167 Hz/V for IC17.
+  - Background mothership drone (sheet 1, IC9..IC13, IC28): D5=10V, 7406/R3..R8
+    binary DAC into IC7 (R9=820 Ohm), IC8 inverting LPF (R10=R11=3.3M,
+    C11=0.68 uF, tau=2.244 s, R12=5.1M/-15V, R13=1.6M/GND), and level shifter
+    (R14=2k, R15=18k, R17=10k/GND, R18=91k/-15V) -> Vcc - V5 = 1.0205..3.2489 V.
+    With R16=10k, C13=2.2 nF, Vs=15V -> 8422 Hz/V (8,594..27,362 Hz).
+    At DAC=7, the settled IC9 frequency of 27,362 Hz feeds the /128 and /126
+    (IC10/IC11 0xC1 /63 reload + IC28 + /2, modeled as cleared /63 toggle)
+    counters, producing 213.766 Hz and 217.159 Hz.
+    The resulting beat frequency is 27,362 / 8064 = 3.393 Hz.
+    Two original Color WotW cabinet recordings yield approximately
+    214.3/217.7 Hz and 213.2/216.6 Hz.
+  - Laser (sheet 2, IC12/IC17): R39=51k (+15V), R41=270k (Q4 pull-down),
+    R42=1M (GND), C22=0.68 uF -> Vcc - V5 = 2.9021 V idle (tau=27.97 ms) to
+    0.7279 V active (tau=33.00 ms). With R43=4.3k, C24=4.7 nF, Vs=15V ->
+    9167 Hz/V (26,603..6,672 Hz) through 4-bit divider taps 0/1/3.
+    The laser comparison uses pfire.wav from the Star Castle sample archive.
+    The recording's source board is unverified.
+- Noise generator: S2688/MM5837 17-bit LFSR at 48 kHz, DC-blocked (C18=0.1 uF,
+  R28=1 MOhm, 100 ms) into three coupled two-capacitor ladders:
+    Soft explosion: R58=18k/C28=0.22u, R59=15k/C29=0.1u, R60+R61=7.93k
+    Loud explosion: R69=6.8k/C31=0.1u, R70=18k/C32=0.01u, R71+R72=47.39k
+    Thrust:         R107=8.2k/C35=0.22u, R108=47k/C36=0.33u, R109+R110=23k
+- 555 timers:
+    IC16 squarewave: nominal 55.06 Hz (R32=2k, R33=130k, C20=0.1 uF)
+    IC23 -> IC24 star modulator: 9.65 Hz driving coupled C39/C40 (~1030 Hz)
+- Five CA3080 OTA channels use a shared 1024 x 16-bit Q15 tanh ROM
+  (0.0625 mV/step) summing into R127=30k/IC26, AC-coupled via C48=0.33 uF
+  and R125=8.2k (tau=2.706 ms, 58.8 Hz HP; stage-42 coeff 32261) into IC27
+  (R126=20k).
+  The preamp model applies a 24.1 kHz low-pass filter to the J1-8 output.
+
+3. IC25 / Q17 / Q18 Final Amplifier (Sheet 2)
+---------------------------------------------
+- IC25 drives the Q17/Q18 output stage. MAME's netlist stops at the IC27
+  preamp (R126.2).
+- The two boards share the filter values below. The Boxing Bugs U70
+  circuit also includes R158, D23/D24 and R156/R157.
+    input RF pole:    10k pot (2.5k mid-wiper) + C47=0.005 uF -> 12.7 kHz LP
+    inverting leg:    R121=15k + C43=0.68 uF                  -> 15.6 Hz HP
+    feedback to IC25 pin 2 from the speaker through R120 (390k)
+    and from IC25 pin 6 through C44 (470 pF), modeled pole 868.3 Hz
+    nominal midband gain 27x (normalized direct shelf 1/27, modeled as 1/32).
+- R123 (22k) connects the IC25 drive to the speaker output. The drone model
+  uses a 680 us ramp and a 1/32 residual to approximate the crossover of
+  the unbiased Class-B pair Q17/Q18. Stage 47 applies this approximation
+  to the drone before mixing, so both PCB Audio Filter settings include it.
+  Cabinet recordings support the two background tones and their slow beat.
+  Harmonic balance and beat depth differ between the modeled board output
+  and the cabinet recordings.
